@@ -1,5 +1,5 @@
 {# The doughnut chart of each group's share with the total time in its hole, and with `legend`
-   set, a legend below it. Expects `summary` from SummaryBuilder. #}
+   set, a legend below it that names every group. Expects `summary` from SummaryBuilder. #}
 {% trans_default_domain 'reporting_graphs' %}
 <div class="summary-chart summary-chart-doughnut">
   {# Before the canvas, so the chart's tooltips are drawn over the total. #}
@@ -11,11 +11,11 @@
 </div>
 {% if legend|default(false) %}
   <ul class="summary-legend">
-    {% for series in summary.chartSeries %}
-      <li class="summary-legend-item" data-summary-keys="{{ series.keys|join(' ') }}">
-        <span class="summary-swatch" data-color="{{ series.color }}" data-color-dark="{{ series.colorDark }}"></span>
-        <span class="summary-legend-name">{{ series.other ? 'summary.other'|trans : series.name }}</span>
-        <span class="summary-group-duration">{{ series.duration|duration }}</span>
+    {% for group in summary.groups %}
+      <li class="summary-legend-item" data-summary-key="{{ group.key }}">
+        <span class="summary-swatch" data-color="{{ group.color }}" data-color-dark="{{ group.colorDark }}"></span>
+        <span class="summary-legend-name">{{ group.name }}</span>
+        <span class="summary-group-duration">{{ group.duration|duration }}</span>
       </li>
     {% endfor %}
   </ul>

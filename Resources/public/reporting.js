@@ -88,12 +88,12 @@
   const TOTAL_CELL = 1;
 
   /**
-   * Selector of the legend items under the doughnut chart, which list the keys of the groups
-   * they cover, such as "p12" for project 12.
+   * Selector of the legend items under the doughnut chart, which hold the key of the group
+   * they show, such as "p12" for project 12.
    *
    * @type {string}
    */
-  const LEGEND_ITEM_SELECTOR = '.summary-legend-item[data-summary-keys]';
+  const LEGEND_ITEM_SELECTOR = '.summary-legend-item[data-summary-key]';
 
   /**
    * Selector of the duration in a legend item.
@@ -274,6 +274,14 @@
   const MIN_DOUGHNUT_SHARE = 0.03;
 
   /**
+   * Largest share of the doughnut that the minimum sizes of all slices may take up together, so
+   * many small groups do not squeeze the large ones.
+   *
+   * @type {number}
+   */
+  const MAX_MINIMUM_SHARES = 0.25;
+
+  /**
    * Formats a number of seconds as hours and minutes, for example 1:05.
    *
    * @param {number} seconds The duration in seconds.
@@ -291,7 +299,7 @@
   /**
    * Reads the chart data that the page embeds as JSON.
    *
-   * @returns {?{buckets: string[], series: {label: string, color: string, colorDark: string, data: number[]}[], gridColor: string, labels: {total: string}}}
+   * @returns {?{buckets: string[], series: {label: string, color: string, colorDark: string, data: number[]}[], groups: {label: string, color: string, colorDark: string, duration: number}[], gridColor: string, labels: {total: string}}}
    */
   function readChartData()
   {
@@ -432,9 +440,9 @@
   }
 
   /**
-   * Draws the doughnut chart with each group's share of the total time.
+   * Draws the doughnut chart with every group's share of the total time.
    *
-   * @param {{series: {label: string, color: string, colorDark: string, data: number[]}[]}} data The chart data.
+   * @param {{groups: {label: string, color: string, colorDark: string, duration: number}[]}} data The chart data.
    * @returns {void}
    */
   function renderDoughnutChart( data )
@@ -445,16 +453,17 @@
       return;
     }
 
-    const durations = data.series.map( ( series ) => sum( series.data ) );
+    const durations = data.groups.map( ( group ) => group.duration );
     const total = sum( durations );
-    const drawn = durations.map( ( duration ) => duration > 0 ? Math.max( duration, total * MIN_DOUGHNUT_SHARE ) : 0 );
+    const minimum = total * Math.min( MIN_DOUGHNUT_SHARE, MAX_MINIMUM_SHARES / durations.length );
+    const drawn = durations.map( ( duration ) => duration > 0 ? Math.max( duration, minimum ) : 0 );
 
     new Chart( canvas, {
       type: 'doughnut',
       data: {
-        labels: data.series.map( ( series ) => series.label ),
+        labels: data.groups.map( ( group ) => group.label ),
         datasets: [ {
-          backgroundColor: data.series.map( ( series ) => themeColor( series.color, series.colorDark ) ),
+          backgroundColor: data.groups.map( ( group ) => themeColor( group.color, group.colorDark ) ),
           borderColor: surfaceColor( canvas ),
           borderWidth: SEGMENT_GAP,
           data: drawn,
@@ -513,8 +522,7 @@
 
   /**
    * Links each duration in the doughnut chart's legend to the records it counts, the same way
-   * Kimai links the project totals in the report table. The "other" item opens the records of
-   * all the projects it combines.
+   * Kimai links the project totals in the report table.
    *
    * @returns {void}
    */
@@ -534,21 +542,15 @@
     document.querySelectorAll( LEGEND_ITEM_SELECTOR ).forEach( ( item ) =>
     {
       const duration = item.querySelector( LEGEND_DURATION_SELECTOR );
-      const ids = item.dataset.summaryKeys
-        .split( ' ' )
-        .filter( ( key ) => key.startsWith( PROJECT_KEY_PREFIX ) )
-        .map( ( key ) => key.slice( PROJECT_KEY_PREFIX.length ) );
-      if ( duration === null || ids.length === 0 || !ids.every( ( id ) => projectLinks.has( id ) ) )
+      const key = item.dataset.summaryKey;
+      const address = key.startsWith( PROJECT_KEY_PREFIX ) ? projectLinks.get( key.slice( PROJECT_KEY_PREFIX.length ) ) : undefined;
+      if ( duration === null || address === undefined )
       {
         return;
       }
 
-      const url = new URL( projectLinks.get( ids[ 0 ] ), window.location.href );
-      url.searchParams.delete( PROJECT_PARAMETER );
-      ids.forEach( ( id ) => url.searchParams.append( PROJECT_PARAMETER, id ) );
-
       const link = document.createElement( 'a' );
-      link.href = url.toString();
+      link.href = address;
       link.append( ...duration.childNodes );
       duration.append( link );
     } );

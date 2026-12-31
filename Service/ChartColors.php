@@ -10,7 +10,8 @@ namespace KimaiPlugin\ReportingGraphsBundle\Service;
  * Groups keep the colour they have in Kimai, so a project looks the same in the charts as in
  * Kimai's own lists. Only when that colour is too close to the colour of a larger group (for
  * example two projects that both inherit a red customer colour) does the group get the next
- * free colour from a categorical palette that was checked for colour-blind separation.
+ * free colour from a categorical palette that was checked for colour-blind separation. When
+ * that palette is used up too, it gets the generated colour that differs most from the rest.
  */
 final class ChartColors
 {
@@ -45,6 +46,19 @@ final class ChartColors
   private const MIN_DISTANCE = 15.0;
 
   /**
+   * Hues, in degrees, and light-theme lightness steps of the generated colours, with their
+   * saturation and how much lighter the dark-theme step is.
+   *
+   * @var array{hueStep: int, lightness: array<int, float>, saturation: float, darkOffset: float}
+   */
+  private const GENERATED = [
+    'hueStep' => 15,
+    'lightness' => [ 0.45, 0.32, 0.62 ],
+    'saturation' => 0.6,
+    'darkOffset' => 0.15,
+  ];
+
+  /**
    * Returns the light and dark colour for each entity colour, in order of importance.
    *
    * @param array<int, string> $colors Entity colours as hex, largest group first.
@@ -54,24 +68,27 @@ final class ChartColors
   {
     $assigned = [];
     $used = [];
+    $spare = $this->createSpareColors();
 
     foreach ( $colors as $index => $color )
     {
-      $pair = $this->isDistinct( $color, $used ) ? [ $color, $color ] : $this->nextFree( $used );
+      $pair = $this->isDistinct( $color, $used ) ? [ $color, $color ] : $this->nextFree( $used, $spare );
       $assigned[ $index ] = $pair;
-      $used[] = $pair[ 0 ];
+      $used[] = $this->toOklab( $pair[ 0 ] );
     }
 
     return $assigned;
   }
 
   /**
-   * Returns the first palette colour that is distinct from every colour in use.
+   * Returns the first palette colour that is distinct from every colour in use, or else the
+   * generated colour furthest from them.
    *
-   * @param array<int, string> $used Colours already in the chart.
+   * @param array<int, array{0: float, 1: float, 2: float}> $used Colours already in the chart, in OKLab.
+   * @param array<int, array{0: string, 1: string}> $spare Generated colours still free; the chosen one is removed.
    * @return array{0: string, 1: string}
    */
-  private function nextFree( array $used ) : array
+  private function nextFree( array $used, array &$spare ) : array
   {
     foreach ( self::PALETTE as $pair )
     {
@@ -81,32 +98,101 @@ final class ChartColors
       }
     }
 
-    return self::OTHER;
+    $best = null;
+    $bestDistance = -1.0;
+    foreach ( $spare as $index => $pair )
+    {
+      $distance = $this->nearestDistance( $pair[ 0 ], $used );
+      if ( $distance > $bestDistance )
+      {
+        $best = $index;
+        $bestDistance = $distance;
+      }
+    }
+
+    if ( $best === null )
+    {
+      return self::OTHER;
+    }
+
+    $pair = $spare[ $best ];
+    unset( $spare[ $best ] );
+
+    return $pair;
+  }
+
+  /**
+   * Creates the generated colours: every hue in each lightness step.
+   *
+   * @return array<int, array{0: string, 1: string}>
+   */
+  private function createSpareColors() : array
+  {
+    $colors = [];
+    foreach ( self::GENERATED[ 'lightness' ] as $lightness )
+    {
+      for ( $hue = 0; $hue < 360; $hue += self::GENERATED[ 'hueStep' ] )
+      {
+        $colors[] = [ $this->toHex( $hue, $lightness ), $this->toHex( $hue, $lightness + self::GENERATED[ 'darkOffset' ] ) ];
+      }
+    }
+
+    return $colors;
+  }
+
+  /**
+   * Converts a hue and lightness, at the saturation of the generated colours, to a hex colour.
+   *
+   * @param int $hue The hue in degrees.
+   * @param float $lightness The HSL lightness, from 0 to 1.
+   * @return string
+   */
+  private function toHex( int $hue, float $lightness ) : string
+  {
+    $amplitude = self::GENERATED[ 'saturation' ] * min( $lightness, 1 - $lightness );
+    $hex = '#';
+
+    foreach ( [ 0, 8, 4 ] as $offset )
+    {
+      $position = fmod( $offset + $hue / 30, 12 );
+      $channel = $lightness - $amplitude * max( -1, min( $position - 3, 9 - $position, 1 ) );
+      $hex .= sprintf( '%02x', (int) round( $channel * 255 ) );
+    }
+
+    return $hex;
   }
 
   /**
    * Returns whether a colour can be told apart from every colour in use.
    *
    * @param string $color A hex colour.
-   * @param array<int, string> $used Colours already in the chart.
+   * @param array<int, array{0: float, 1: float, 2: float}> $used Colours already in the chart, in OKLab.
    * @return bool
    */
   private function isDistinct( string $color, array $used ) : bool
   {
+    return $this->nearestDistance( $color, $used ) >= self::MIN_DISTANCE;
+  }
+
+  /**
+   * Returns the distance (OKLab distance × 100) from a colour to the most similar one in use.
+   *
+   * @param string $color A hex colour.
+   * @param array<int, array{0: float, 1: float, 2: float}> $used Colours already in the chart, in OKLab.
+   * @return float
+   */
+  private function nearestDistance( string $color, array $used ) : float
+  {
     $lab = $this->toOklab( $color );
+    $nearest = INF;
 
     foreach ( $used as $other )
     {
-      $otherLab = $this->toOklab( $other );
-      $distance = sqrt( ( $lab[ 0 ] - $otherLab[ 0 ] ) ** 2 + ( $lab[ 1 ] - $otherLab[ 1 ] ) ** 2 + ( $lab[ 2 ] - $otherLab[ 2 ] ) ** 2 ) * 100;
-
-      if ( $distance < self::MIN_DISTANCE )
-      {
-        return false;
-      }
+      $distance = sqrt( ( $lab[ 0 ] - $other[ 0 ] ) ** 2 + ( $lab[ 1 ] - $other[ 1 ] ) ** 2 + ( $lab[ 2 ] - $other[ 2 ] ) ** 2 ) * 100;
+      $nearest = min( $nearest, $distance );
     }
 
-    return true;
+    return $nearest;
   }
 
   /**

@@ -58,8 +58,10 @@ sorted within their customer and project. The choice is kept in the browser's lo
 so it carries over to the next report; without storage it lasts until the page is left.
 
 Each duration in the doughnut chart's legend links to the records it counts, the same address
-as the project's total in Kimai's table. The **Other** item opens the records of all the
-projects it combines. The legend only links projects that the table links.
+as the project's total in Kimai's table. The legend only links projects that the table links.
+
+The bar charts combine the smallest groups into **Other** when there are more than eight. The
+doughnut chart and its legend always show every group, each with its own colour.
 
 Next to the period picker, buttons switch to the other four reports for the same user and
 summing mode: the yearly view gets **Week**, **Month**, **Quarter** and **Period**, and so on.
